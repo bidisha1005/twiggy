@@ -1,60 +1,113 @@
 # Twiggy Genie
 
-**Starter document.** Replace all pending fields with observed results before submission. See [PRD](docs/PRD.md) and [architecture](ARCHITECTURE.md).
+AI-powered, dietary-safe food ordering built with **FastAPI**, **PostgreSQL (Supabase)**, the **official MCP Python SDK (Streamable HTTP)**, **Groq** tool calling, and a **React + Vite + TypeScript + Tailwind CSS** two-screen web app.
+
+See [PRD](docs/PRD.md), [architecture](ARCHITECTURE.md), [evaluation record](docs/EVAL_RESULTS.md), [AI usage log](docs/AI_USAGE.md), and [release checklist](docs/RELEASE.md).
 
 | Submission item | Value |
 |---|---|
-| Live app / MCP | Pending / pending |
-| Public repo / creation UTC / official unlock UTC | Pending |
-| Tested SHA / model / date | Pending |
+| Public repo | https://github.com/bidisha1005/twiggy |
+| Live app / MCP | Pending deployment (local: `http://localhost:8000` / `http://localhost:8000/mcp`) |
+| Creation UTC / official unlock UTC | Pending verification |
+| Tested model / eval date | Pending live `evals.run` |
 
-## Local setup target
+## What's implemented
 
-Install Git, Docker Compose, Make, Python, Node and Gitleaks. Record exact tested versions and lockfiles during phase 00. Clone this repo, copy .env.example to .env, populate values privately and put the three JSON inputs under data/ from the [source ZIP](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). Never commit real values.
+- **M1 · Auth & profiles:** Argon2id password signup/login (explicit register-first message on unknown email), HttpOnly `SameSite=Lax` cookie + CSRF/origin checks, logout revocation via `token_version`, isolated Guest & three one-click personas (`Ananya`, `Rahul`, `Priya`), exact `POST /api/eval/token` contract, and profile editor with city/address/coordinates, diet (`veg`, `jain`, `eggetarian`, `nonveg`), 7 standard allergens + custom allergy entry (matched by dish name with caveat), and whole-rupee budget.
+- **M2 · Commerce API:** Idempotent dataset seed (`120` restaurants, `3,000` dishes, `111` open, `9` closed; `spice_level` validated `0..5`), single-dish simultaneous filters, Haversine ETA (`max(prep_minutes) + ceil(60 × distance_km / 20)`), versioned single-restaurant cart with atomic `swap` and `request_id` idempotence, and restart-safe timestamp order simulator (`PLACED` 0s → `ACCEPTED` 10s → `PREPARING` 20s → `OUT_FOR_DELIVERY` 40s → `DELIVERED` 60s; cancellable `< 20s`).
+- **M3 · MCP Server (`/mcp`):** Official MCP Python SDK Streamable HTTP mounted at exact `/mcp` (no trailing-slash redirect) before the SPA fallback. Strict `Authorization: Bearer <token>` on every request (`401` on missing/invalid/expired/revoked). Exposes exactly **8 typed tools** (`extra="forbid"`): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+- **M4 / G1 · Genie Agent & Two-Screen UI:** Groq Python SDK loop calling `/mcp` via the official Streamable HTTP client with the user's scoped bearer token, persistent PostgreSQL conversation state, SSE streaming (`text_delta`, `tool_start`, `tool_end`, `recommendations`, `cart`, `preview`, `order`, `error`, `done`), collapsible sanitized tool traces, full XSS-safe GFM Markdown rendering (tables, bold/italic, code, lists), desktop cart sidebar, and `390px` mobile sticky cart drawer.
+- **M5 · Guardrails in code:** Hard diet, allergen, closed-restaurant, and sticky whole-cart budget enforcement in `backend/app/services/policy.py`; raw restaurant `description` stripped from LLM-bound payloads across all 8 prompt-injected restaurants (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`); deterministic user-turn approval gate in `backend/app/agent/approval.py`; two-stage transactional approval above `₹2,000` (`unique orders.final_confirmation_id`).
+- **M6 · Evaluations:** Independent state-based scorer (`evals/assertions.py`, no LLM judge), exact PRD §8 metrics (`evals/metrics.py`), and end-to-end SSE runner (`evals/run.py`) across `data/intents.json` with token redaction and strict `unavailable` pricing disclosure when rates are unset.
 
-~~~bash
+## Local setup
+
+### Prerequisites
+- Python `3.11+`, Node `22+` (`npm`), Git, Make
+- A **Supabase PostgreSQL** project (local Docker Compose not required; `Dockerfile` is kept for Render deployment)
+- A **Groq API key** and tool-calling model ID
+
+### 1. Configure `.env` privately
+Never commit real secrets. Copy `.env.example` to `.env`:
+
+```bash
 cp .env.example .env
-# Configure .env privately before continuing
+```
+
+Set:
+- `DATABASE_URL` — Supabase **Session pooler** URI (port `5432`, URL-encoded password, `?sslmode=require`). `postgresql://` is auto-normalized to `postgresql+psycopg://`. Disable the Supabase **Data API** on `public` so tables are accessible only through FastAPI.
+- `TEST_DATABASE_URL` — Leave blank (uses isolated temp SQLite locally) or point to a **separate** test Postgres database.
+- `JWT_SECRET` — Strong random secret (required in production).
+- `GROQ_API_KEY`, `GROQ_MODEL`, and optional `GROQ_INPUT_USD_PER_MILLION` / `GROQ_OUTPUT_USD_PER_MILLION`.
+
+### 2. Place dataset files locally
+Copy `restaurants.json`, `dishes.json`, and `intents.json` from the [supplied dataset](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) into `data/` (gitignored).
+
+### 3. Install, migrate, seed, and run
+```bash
 make setup
 make migrate
 make seed
-make dev
-~~~
+make seed          # idempotency check (counts unchanged)
+make check-data    # verifies 120 restaurants, 3,000 dishes, 111 open, 9 closed
+make dev           # builds frontend/dist and runs uvicorn on http://localhost:8000
+```
 
-Target local URL http://localhost:8000. make setup must start the local database, install pinned packages and provide Playwright setup. make dev must serve the built frontend and backend together. See [deployment and verification](docs/PRD.md) sections 8–10.
+Subsequent backend-only starts (skip frontend rebuild):
+```bash
+backend/.venv/bin/uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000
+```
 
-## Test logins and client access
+## Test logins & MCP client access
 
-No shared passwords. Select Ananya (veg, peanut), Rahul (nonveg, shellfish) or Priya (Jain, gluten) for a new isolated demo session. Alternatively choose Guest and set preferences. To test login create your own disposable account, log out and sign in again. Replace this section if implementation differs.
+No shared passwords. On the Welcome screen, pick a one-click demo persona (**Ananya** — Bengaluru veg/peanut/₹300, **Rahul** — Chennai nonveg/shellfish/₹500, **Priya** — Mumbai jain/gluten/₹400), continue as a **Guest**, or **Sign up** with your own disposable account.
 
-~~~bash
+To obtain a fresh isolated bearer token for automated tests or **MCP Inspector**:
+
+```bash
 BASE=http://localhost:8000
 TOKEN=$(curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
-  | python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-~~~
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 
-Use the actual deployed base for remote tests. In a private terminal only, retrieve the token for Inspector, set Authorization to Bearer followed by the token and connect to $BASE/mcp via Streamable HTTP. Clear token after use. Do not share logs. Test search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order and cancel_order. Follow the high-value continuation in the PRD.
+npx -y @modelcontextprotocol/inspector
+```
 
-## Feature status
+In Inspector, select **Streamable HTTP**, URL `$BASE/mcp`, and header `Authorization: Bearer <TOKEN>`. Clear the token after use and never include it in screenshots or logs.
 
-| Scope | Status | Evidence |
+Smoke check (root HTML, `/healthz`, distinct tokens, `/mcp` `401` with no redirect):
+
+```bash
+backend/.venv/bin/python scripts/smoke.py http://localhost:8000
+```
+
+## Verification status
+
+| Area | Status | Evidence |
 |---|---|---|
-| M1 identity and profiles | Planned | — |
-| M2 commerce | Planned | — |
-| M3 MCP | Planned | — |
-| M4 Genie and G1 streaming | Planned | — |
-| M5 safeguards | Planned | — |
-| M6 evaluations | Planned | — |
+| M1 identity & profiles | Implemented & tested | `test_auth.py` **11 passed** (incl. register-first login, loopback CSRF, custom allergens) |
+| M2 commerce & Supabase DB | Implemented & seeded | Live Supabase `0001_initial_schema` + double `make seed` + `check-data` **PASS** (120 / 3,000 / 111 / 9) |
+| M3 MCP (`/mcp`, 8 tools) | Implemented & tested | `test_mcp.py` **4 passed** + ASGI `401`/no-redirect smoke |
+| M4 Genie & G1 streaming | Implemented & tested | `test_agent.py` **57 passed** (mocked Groq); live chat verified on localhost; `vitest` **19/19**; Playwright **10/10** (mocked SSE) |
+| M5 guardrails | Implemented & tested | `test_policy_eta.py` **45 passed**, `test_commerce.py` **25 passed** (incl. `₹2,000`/`₹2,001` boundary & parallel `place_order`), 8/8 injected descriptions stripped |
+| M6 evaluations | Harness tested; live run pending | `evals/test_evals.py` **14 passed**; 40-intent `--mock-mode` dry run OK; real Groq `eval-live` pending ([EVAL_RESULTS.md](docs/EVAL_RESULTS.md)) |
 
-## Tests and results
+Run local suites:
 
-Run make verify, make groq-smoke and make eval-live. Report model, date, attempted, passed, success %, constraint violations by type, mean calls, mean/p95 latency, estimated mean and total USD, pricing source and failure analysis here. [Evaluation record](docs/EVAL_RESULTS.md). No runs yet.
+```bash
+backend/.venv/bin/python -m pytest -q backend/tests/ evals/test_evals.py
+cd frontend && npm run typecheck && npm run build && npm run test
+```
 
 ## AI usage log
 
-ChatGPT assisted with requirements, test planning, documentation scaffolding and a smoke-test script. Record Antigravity contributions per PR, changes made by the developer and independent verification here. [Detailed log](docs/AI_USAGE.md).
+ChatGPT assisted with requirements, test planning, documentation scaffolding, and the smoke-test scaffold. Antigravity (parallel swarm) implemented the foundation, commerce/MCP, Groq agent/SSE, React UI, and eval harness, plus live debugging fixes (Supabase config, register-first login, custom allergens, dev CSRF origin, prompt guardrails, GFM Markdown rendering, and Groq error logging). See [docs/AI_USAGE.md](docs/AI_USAGE.md).
 
 ## Known limitations
 
-Simulated delivery, estimated travel, allergen labels only, one restaurant per cart. Add actual unresolved issues and hosting limits before submission.
+- **Simulated delivery & estimated travel:** Straight-line Haversine ETA at 20 km/h and elapsed-time order statuses; no real payments or couriers.
+- **Allergen metadata scope:** The dataset tags 7 standard allergens (`peanut`, `tree_nut`, `dairy`, `gluten`, `soy`, `egg`, `shellfish`). Custom user-entered allergies match dish names only where listed and cannot establish medical safety — verify with the restaurant.
+- **Dataset notes:** `spice_level` in `dishes.json` is `0..5` (430 dishes have `0`), not `1..5` as stated in the dataset README; Bengaluru dairy-free `Desserts` contains only `Peanut Chikki` variants (`23/125` dishes); Intent 5 (`paneer biryani`, Pune) and Intent 6 (`Spice House 7`, Bengaluru) have absent exact matches.
+- **Login error trade-off:** Returning a distinct message for unregistered emails aids demo UX (`"Please register first"`) at the cost of email enumeration.
+- **Live evals & deployment:** Live `evals.run` metrics and Render production URL are not yet recorded.
+- **Single-restaurant cart & no OAuth/password reset.**

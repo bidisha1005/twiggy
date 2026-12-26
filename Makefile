@@ -1,6 +1,6 @@
 .PHONY: help setup dev lint build migrate seed check-data \
 	test-data test-auth test-search test-cart test-orders test-mcp test-agent test-web test-e2e test-evals \
-	verify groq-smoke eval-live container-smoke release-check db-up db-down
+	verify groq-smoke eval-live container-smoke release-check
 
 PYTHON ?= $(shell if [ -x backend/.venv/bin/python ]; then echo backend/.venv/bin/python; else echo python3; fi)
 PIP ?= $(shell if [ -x backend/.venv/bin/pip ]; then echo backend/.venv/bin/pip; else echo pip3; fi)
@@ -15,18 +15,12 @@ help:
 	@echo "  test-data, test-auth, test-search, test-cart, test-orders, test-mcp, test-agent, test-web, test-e2e, test-evals"
 	@echo "  verify, groq-smoke, eval-live, container-smoke, release-check"
 
-db-up:
-	docker compose up -d postgres
-
-db-down:
-	docker compose down
-
 setup:
 	python3 -m venv backend/.venv
 	backend/.venv/bin/pip install --upgrade pip
 	backend/.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 	if [ -f frontend/package-lock.json ]; then cd frontend && npm ci; fi
-	@echo "Note: start PostgreSQL with 'make db-up' (or configure DATABASE_URL / TEST_DATABASE_URL in .env)."
+	@echo "Note: configure Supabase DATABASE_URL (and optional TEST_DATABASE_URL) in .env."
 
 dev: build
 	$(UVICORN) backend.app.main:app --reload --host 0.0.0.0 --port $${PORT:-8000}
