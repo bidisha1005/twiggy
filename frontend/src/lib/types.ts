@@ -252,6 +252,11 @@ export interface ApiErrorBody {
   code?: string;
   message?: string;
   detail?: string | { msg?: string }[];
+  details?: {
+    prospective_total?: number;
+    cap?: number;
+    [key: string]: unknown;
+  };
   alternatives?: DishRecommendation[];
   confirmation_id?: string;
   expires_at?: string;

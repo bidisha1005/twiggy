@@ -175,6 +175,12 @@ async def update_profile(
     if payload.budget is not None and payload.budget != user.budget:
         user.budget = payload.budget
         changed = True
+        # An explicit profile budget revision supersedes any older turn-level cart cap.
+        cart_row = (
+            await db.execute(select(Cart).where(Cart.user_id == user.id))
+        ).scalar_one_or_none()
+        if cart_row is not None and cart_row.active_max_total is not None:
+            cart_row.active_max_total = None
 
     if changed:
         user.profile_version += 1

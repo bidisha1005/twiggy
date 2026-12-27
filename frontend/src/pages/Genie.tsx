@@ -11,6 +11,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { BudgetRaiseBanner, type BudgetOffer } from '../components/BudgetRaiseBanner';
 import { Cart } from '../components/Cart';
 import { DishGrid } from '../components/DishCard';
 import { InlineMarkdown } from '../components/InlineMarkdown';
@@ -20,6 +21,7 @@ import { Profile } from '../components/Profile';
 import { QuickReplies } from '../components/QuickReplies';
 import { ToolTrace } from '../components/ToolTrace';
 import {
+  ApiError,
   api,
   normalizeCart,
   normalizeDish,
@@ -95,6 +97,8 @@ export const Genie: React.FC<GenieProps> = ({
   const [profileOpen, setProfileOpen] = useState(false);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [budgetOffer, setBudgetOffer] = useState<BudgetOffer | null>(null);
+  const [budgetRetryFn, setBudgetRetryFn] = useState<(() => Promise<void>) | null>(null);
   const [activeConfirmationId, setActiveConfirmationId] = useState<string | null>(null);
   const [hasRecommendations, setHasRecommendations] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -200,12 +204,15 @@ export const Genie: React.FC<GenieProps> = ({
         setMessages((prev) => prev.map((m) => (m.id === assistantId ? updater(m) : m)));
       };
 
+      let assistantTextBuffer = '';
+
       const handleEvent = (evt: SseEvent) => {
         const d = evt.data;
         switch (evt.event) {
           case 'text_delta': {
             const delta = String(d.text ?? d.delta ?? d.content ?? '');
             if (delta) {
+              assistantTextBuffer += delta;
               patchAssistant((m) => ({ ...m, text: m.text + delta }));
             }
             break;
@@ -253,6 +260,16 @@ export const Genie: React.FC<GenieProps> = ({
               else traces.push(updatedEntry);
               return { ...m, traces };
             });
+            if (!ok && d.code === 'BUDGET_EXCEEDED') {
+              const needed =
+                typeof d.prospective_total === 'number'
+                  ? Math.ceil(d.prospective_total)
+                  : undefined;
+              const cap =
+                typeof d.cap === 'number' ? Math.floor(d.cap) : user.budget;
+              setBudgetOffer({ needed, cap });
+              setBudgetRetryFn(null);
+            }
             break;
           }
           case 'recommendations': {
@@ -327,6 +344,18 @@ export const Genie: React.FC<GenieProps> = ({
           case 'done': {
             if (typeof d.conversation_id === 'string' && d.conversation_id) {
               conversationIdRef.current = d.conversation_id;
+            }
+            if (/(exceeds?|over).*budget|(?:increase|raise).*budget/i.test(assistantTextBuffer)) {
+              const amounts = Array.from(assistantTextBuffer.matchAll(/₹\s*(\d[\d,]*)/g))
+                .map((match) => Number(match[1].replace(/,/g, '')))
+                .filter((n) => Number.isFinite(n) && n > user.budget);
+              const suggestedNeeded = amounts.length > 0 ? Math.max(...amounts) : undefined;
+              setBudgetOffer((prev) =>
+                prev ?? {
+                  needed: suggestedNeeded,
+                  cap: user.budget,
+                },
+              );
             }
             break;
           }
@@ -408,9 +437,25 @@ export const Genie: React.FC<GenieProps> = ({
         user.budget,
       );
       setCart(nextCart);
+      setBudgetOffer(null);
+      setBudgetRetryFn(null);
       invalidatePreviousPreviews(null);
       setActiveConfirmationId(null);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'BUDGET_EXCEEDED') {
+        const needed =
+          typeof err.body?.details?.prospective_total === 'number'
+            ? Math.ceil(err.body.details.prospective_total)
+            : undefined;
+        const cap =
+          typeof err.body?.details?.cap === 'number'
+            ? Math.floor(err.body.details.cap)
+            : user.budget;
+        setBudgetOffer({ needed, cap, retryLabel: 'add' });
+        setBudgetRetryFn(() => async () => {
+          await handleAddDish(dish);
+        });
+      }
       setGlobalError(err instanceof Error ? err.message : 'Could not add dish to cart.');
       await refreshCart(user.budget);
     } finally {
@@ -439,9 +484,25 @@ export const Genie: React.FC<GenieProps> = ({
               user.budget,
             );
       setCart(nextCart);
+      setBudgetOffer(null);
+      setBudgetRetryFn(null);
       invalidatePreviousPreviews(null);
       setActiveConfirmationId(null);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'BUDGET_EXCEEDED') {
+        const needed =
+          typeof err.body?.details?.prospective_total === 'number'
+            ? Math.ceil(err.body.details.prospective_total)
+            : undefined;
+        const cap =
+          typeof err.body?.details?.cap === 'number'
+            ? Math.floor(err.body.details.cap)
+            : user.budget;
+        setBudgetOffer({ needed, cap, retryLabel: 'update' });
+        setBudgetRetryFn(() => async () => {
+          await handleUpdateQuantity(item, nextQuantity);
+        });
+      }
       setGlobalError(err instanceof Error ? err.message : 'Could not update cart item.');
       await refreshCart(user.budget);
     } finally {
@@ -591,9 +652,44 @@ export const Genie: React.FC<GenieProps> = ({
     const updated = await api.updateProfile(patch);
     setUser(updated);
     onUserUpdated(updated);
+    setBudgetOffer(null);
+    setBudgetRetryFn(null);
     invalidatePreviousPreviews(null);
     setActiveConfirmationId(null);
     await refreshCart(updated.budget);
+  };
+
+  const handleRaiseBudget = async (newBudget: number) => {
+    setCartPending(true);
+    setGlobalError(null);
+    const retry = budgetRetryFn;
+    try {
+      const updated = await api.updateProfile({ budget: newBudget });
+      setUser(updated);
+      onUserUpdated(updated);
+      setBudgetOffer(null);
+      setBudgetRetryFn(null);
+      invalidatePreviousPreviews(null);
+      setActiveConfirmationId(null);
+      await refreshCart(updated.budget);
+      if (retry) {
+        await retry();
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: makeId('assistant'),
+            role: 'assistant',
+            text: `Budget updated to ${formatRupees(updated.budget)}. You can go ahead and add your item now.`,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Could not update budget.');
+    } finally {
+      setCartPending(false);
+    }
   };
 
   const handleLogoutClick = async () => {
@@ -803,6 +899,18 @@ export const Genie: React.FC<GenieProps> = ({
                 ))}
                 <div ref={endRef} />
               </div>
+
+              {budgetOffer && (
+                <BudgetRaiseBanner
+                  offer={budgetOffer}
+                  pending={cartPending}
+                  onRaise={handleRaiseBudget}
+                  onDismiss={() => {
+                    setBudgetOffer(null);
+                    setBudgetRetryFn(null);
+                  }}
+                />
+              )}
 
               {globalError && (
                 <div

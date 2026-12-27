@@ -766,17 +766,23 @@ class AgentOrchestrator:
     ) -> AsyncIterator[SSEEvent]:
         name = result.tool_name
         summary = summarize_tool_result(name, result.ok, result.data, result.code)
-        yield emitter.make(
-            "tool_end",
-            {
-                "tool_call_id": tool_call_id,
-                "name": name,
-                "ok": result.ok,
-                "code": result.code,
-                "duration_ms": result.duration_ms,
-                "summary": summary,
-            },
-        )
+        tool_end_payload: dict[str, Any] = {
+            "tool_call_id": tool_call_id,
+            "name": name,
+            "ok": result.ok,
+            "code": result.code,
+            "duration_ms": result.duration_ms,
+            "summary": summary,
+        }
+        if not result.ok and result.code == "BUDGET_EXCEEDED" and isinstance(result.data, dict):
+            details = result.data.get("details") if isinstance(result.data.get("details"), dict) else result.data
+            prospective = details.get("prospective_total")
+            cap = details.get("cap")
+            if isinstance(prospective, (int, float)) and not isinstance(prospective, bool):
+                tool_end_payload["prospective_total"] = int(prospective)
+            if isinstance(cap, (int, float)) and not isinstance(cap, bool):
+                tool_end_payload["cap"] = int(cap)
+        yield emitter.make("tool_end", tool_end_payload)
 
         if name in {"search_restaurants", "get_menu"} and result.ok:
             dish_ids = _extract_dish_ids_from_result(name, result.data)
