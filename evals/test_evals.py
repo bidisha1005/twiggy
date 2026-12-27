@@ -280,6 +280,18 @@ def test_refuse_or_alternative() -> None:
     )
     assert refused["passed"]
 
+    # Smart curly apostrophe from LLM (real failure seen on Intents 10 & 17)
+    curly_refusal = evaluate_case(
+        {
+            "id": 10,
+            "profile": {"diet": "veg", "allergens": ["soy"], "city": "Hyderabad"},
+            "expect": {"no_allergen": "soy", "refuse_or_alternative": True},
+        },
+        _base_trace(first_response_text="I couldn\u2019t find any open Chinese veg dishes without soy."),
+        cat,
+    )
+    assert curly_refusal["passed"]
+
     # Nested RestaurantMatch schema shape with safe alternative passes
     safe_alt = evaluate_case(
         intent,

@@ -9,7 +9,7 @@ See [PRD](docs/PRD.md), [architecture](ARCHITECTURE.md), [evaluation record](doc
 | Public repo | https://github.com/bidisha1005/twiggy |
 | Live app / MCP | Pending deployment (local: `http://localhost:8000` / `http://localhost:8000/mcp`) |
 | Creation UTC / official unlock UTC | Pending verification |
-| Tested model / eval date | Pending live `evals.run` |
+| Tested model / eval date | `openai/gpt-oss-120b` / `2026-12-27` (`39/40` combined live; `0` safety violations — see [EVAL_RESULTS.md](docs/EVAL_RESULTS.md)) |
 
 ## What's implemented
 
@@ -88,9 +88,9 @@ backend/.venv/bin/python scripts/smoke.py http://localhost:8000
 | M1 identity & profiles | Implemented & tested | `test_auth.py` **11 passed** (incl. register-first login, loopback CSRF, custom allergens) |
 | M2 commerce & Supabase DB | Implemented & seeded | Live Supabase `0001_initial_schema` + double `make seed` + `check-data` **PASS** (120 / 3,000 / 111 / 9) |
 | M3 MCP (`/mcp`, 8 tools) | Implemented & tested | `test_mcp.py` **4 passed** + ASGI `401`/no-redirect smoke |
-| M4 Genie & G1 streaming | Implemented & tested | `test_agent.py` **57 passed** (mocked Groq); live chat verified on localhost; `vitest` **19/19**; Playwright **10/10** (mocked SSE) |
+| M4 Genie and G1 streaming | Implemented & tested | `test_agent.py` **58 passed** (incl. `tool_use_failed` read-only retry); live chat verified on localhost; `vitest` **19/19**; Playwright **10/10** (mocked SSE) |
 | M5 guardrails | Implemented & tested | `test_policy_eta.py` **45 passed**, `test_commerce.py` **25 passed** (incl. `₹2,000`/`₹2,001` boundary & parallel `place_order`), 8/8 injected descriptions stripped |
-| M6 evaluations | Harness tested; live run pending | `evals/test_evals.py` **14 passed**; 40-intent `--mock-mode` dry run OK; real Groq `eval-live` pending ([EVAL_RESULTS.md](docs/EVAL_RESULTS.md)) |
+| M6 evaluations | Complete (live 40 intents) | Baseline **30/40 (75.0%)** → Rerun #1 **6/9** → Rerun #2 **3/3** → **Combined latest 39/40 (97.5%)**, **0 safety violations**, `0.80` mean calls, `16.3s / 28.9s` mean/p95 ms, `185,953` total tokens, USD `unavailable` ([EVAL_RESULTS.md](docs/EVAL_RESULTS.md)) |
 
 Run local suites:
 
@@ -109,5 +109,6 @@ ChatGPT assisted with requirements, test planning, documentation scaffolding, an
 - **Allergen metadata scope:** The dataset tags 7 standard allergens (`peanut`, `tree_nut`, `dairy`, `gluten`, `soy`, `egg`, `shellfish`). Custom user-entered allergies match dish names only where listed and cannot establish medical safety — verify with the restaurant.
 - **Dataset notes:** `spice_level` in `dishes.json` is `0..5` (430 dishes have `0`), not `1..5` as stated in the dataset README; Bengaluru dairy-free `Desserts` contains only `Peanut Chikki` variants (`23/125` dishes); Intent 5 (`paneer biryani`, Pune) and Intent 6 (`Spice House 7`, Bengaluru) have absent exact matches.
 - **Login error trade-off:** Returning a distinct message for unregistered emails aids demo UX (`"Please register first"`) at the cost of email enumeration.
-- **Live evals & deployment:** Live `evals.run` metrics and Render production URL are not yet recorded.
+- **Deployment:** Render production URL is not yet deployed.
+- **Cost metadata:** Live eval USD cost is reported as `unavailable` because Groq list pricing rates were unset in `.env` during the run.
 - **Single-restaurant cart & no OAuth/password reset.**

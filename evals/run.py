@@ -701,7 +701,7 @@ async def run_eval(
 
 
 def _parse_optional_float(raw: str | None) -> float | None:
-    if raw is None or str(raw).strip() == "":
+    if raw is None or str(raw).strip().lower() in {"", "none", "null"}:
         return None
     return float(raw)
 

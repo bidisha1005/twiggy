@@ -117,7 +117,11 @@ def _is_timeout_error(exc: BaseException) -> bool:
 def _is_transient_error(exc: BaseException) -> bool:
     status = _extract_status_code(exc)
     if status is not None:
-        return status == 429 or 500 <= status <= 599
+        if status == 429 or 500 <= status <= 599:
+            return True
+        if status == 400 and "tool_use_failed" in str(exc).lower():
+            return True
+        return False
     if _is_timeout_error(exc):
         return True
     name = type(exc).__name__.lower()

@@ -487,6 +487,43 @@ async def test_groq_client_never_retries_429_when_write_occurred() -> None:
 
 
 @pytest.mark.asyncio
+async def test_groq_client_retries_tool_use_failed_only_for_reads() -> None:
+    class _ToolUseFailedError(Exception):
+        def __init__(self) -> None:
+            super().__init__("Error code: 400 - {'error': {'code': 'tool_use_failed'}}")
+            self.status_code = 400
+
+    calls = 0
+
+    async def _create_recover(**_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise _ToolUseFailedError()
+        return _make_fake_groq_response(prompt_tokens=100, completion_tokens=20)
+
+    sdk_ok = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_create_recover)))
+    client_ok = GroqClient(api_key="test-key", model="llama-test", max_retries=2, base_backoff_seconds=0.01, client=sdk_ok)
+    resp = await client_ok.complete(messages=[{"role": "user", "content": "jain"}], retry_allowed=True)
+    assert calls == 2
+    assert resp.usage.total_tokens == 120
+
+    calls_write = 0
+
+    async def _create_fail(**_kwargs: Any) -> Any:
+        nonlocal calls_write
+        calls_write += 1
+        raise _ToolUseFailedError()
+
+    sdk_fail = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_create_fail)))
+    client_fail = GroqClient(api_key="test-key", model="llama-test", max_retries=2, base_backoff_seconds=0.01, client=sdk_fail)
+    with pytest.raises(LLMProviderError) as exc_info:
+        await client_fail.complete(messages=[{"role": "user", "content": "jain"}], retry_allowed=False)
+    assert exc_info.value.code == "LLM_PROVIDER_ERROR"
+    assert calls_write == 1
+
+
+@pytest.mark.asyncio
 async def test_groq_client_timeout_raises_cleanly() -> None:
     async def _create(**_kwargs: Any) -> Any:
         raise TimeoutError("timed out")
