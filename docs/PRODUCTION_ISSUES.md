@@ -36,7 +36,7 @@ Log of deployment and production issues encountered while deploying Twiggy Genie
 ## Issue #2 · Clunky UX when raising budget after `BUDGET_EXCEEDED`
 
 - **Environment:** Deployed Render HTTPS service (live chat)
-- **Status:** Fixed — ready to commit/push and redeploy
+- **Status:** Resolved (confirmed working on live Render URL)
 - **Symptom:**
   - When adding 2× `Veg Hakka Noodles (Special)` (`₹544`) exceeded the user's `₹500` budget, the agent correctly refused and asked if the user wanted to raise the limit. However, because our 8 MCP tools intentionally exclude a `update_budget` tool (so an LLM or prompt injection can never raise spend silently), saying `"increase my budget limit"` in chat had no quick one-click path — users had to open **Profile → Budget → Save** manually.
   - Additionally, `PATCH /api/profile` with a new `budget` did not clear a previous lower turn-level `cart.active_max_total`, so raising the profile budget would still have been capped by the old turn limit.
@@ -47,4 +47,4 @@ Log of deployment and production issues encountered while deploying Twiggy Genie
 - **Why guardrails stay intact:**
   - Zero change to `policy.py` or MCP tools — direct MCP calls and automated budget-trap tests remain hard-blocked even at `₹1` over cap.
 - **Verification:**
-  - Backend `test_auth.py` + `test_agent.py` and frontend `typecheck`, `build`, and `BudgetRaiseBanner.test.tsx` (21/21 Vitest). Pending redeploy check on live Render URL.
+  - Backend `test_auth.py` + `test_agent.py` (69 passed) and frontend `typecheck`, `build`, and `BudgetRaiseBanner.test.tsx` (21/21 Vitest). Confirmed live on Render after redeploying `e256cbe`.
